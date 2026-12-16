@@ -1,0 +1,162 @@
+// МПУСУ. Лабораторная работа 5, вариант 1. Сложение двух чисел.
+// ATmega128A, частота стенда 11 059 200 Гц.
+#ifndef F_CPU
+#define F_CPU 11059200UL
+#endif
+
+#include <avr/io.h>
+#include <util/delay.h>
+
+#define RS 7
+#define E  6
+
+// Передаём один байт на дисплей. Сигнал RS задаём перед вызовом.
+void lcdWrite(unsigned char value)
+{
+    PORTC = value;
+    PORTD |= (1 << E);     // Поднимаем сигнал E
+    _delay_us(5);
+    PORTD &= ~(1 << E);    // При переходе E из 1 в 0 дисплей принимает байт
+    _delay_ms(5);
+}
+
+void lcdCmd(unsigned char cmd)
+{
+    PORTD &= ~(1 << RS);   // RS = 0, передаём команду
+    lcdWrite(cmd);
+}
+
+void lcdChar(char symbol)
+{
+    PORTD |= (1 << RS);    // RS = 1, передаём символ
+    lcdWrite(symbol);
+}
+
+void lcdInit(void)
+{
+    DDRC = 0xFF;           // Все 8 выводов порта C передают данные
+    DDRD |= (1 << RS) | (1 << E);
+    _delay_ms(100);
+
+    lcdCmd(0x30);
+    lcdCmd(0x30);
+    lcdCmd(0x30);
+    lcdCmd(0x38);          // 8 бит, две строки
+    lcdCmd(0x0E);          // Включаем дисплей и курсор
+    lcdCmd(0x06);          // После символа курсор идёт вправо
+    lcdCmd(0x01);          // Очищаем экран
+}
+
+// Ждём нажатия и возвращаем символ с клавиши.
+char getKey(void)
+{
+    char keys[4][3] = {
+        {'1', '2', '3'},
+        {'4', '5', '6'},
+        {'7', '8', '9'},
+        {'*', '0', '#'}
+    };
+    int row, col;
+
+    while (1)
+    {
+        for (col = 0; col < 3; col++)
+        {
+            // Сохраняем PD3-PD7. На PD0-PD2 по очереди подаём 001, 010, 100.
+            PORTD = (PORTD & 0xF8) | (1 << col);
+            _delay_us(5);
+
+            for (row = 0; row < 4; row++)
+            {
+                if (PINA & (1 << row))
+                {
+                    _delay_ms(20);            // Ждём окончания дребезга
+                    if (PINA & (1 << row))    // Проверяем ту же кнопку ещё раз
+                    {
+                        while (PINA & (1 << row))
+                        {
+                            // Ждём отпускания, чтобы цифра не повторялась
+                        }
+                        _delay_ms(20);
+                        return keys[row][col];
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Выводим число по одной цифре, начиная со старшего разряда.
+void lcdNumber(unsigned long number)
+{
+    unsigned long divisor = 1;
+
+    while (number / divisor >= 10)
+        divisor = divisor * 10;
+    while (divisor > 0)
+    {
+        lcdChar('0' + number / divisor);
+        number = number % divisor;
+        divisor = divisor / 10;
+    }
+}
+
+int main(void)
+{
+    unsigned long a = 0, b = 0;
+    int second = 0;        // 0 - вводим a, 1 - вводим b
+    int digits = 0;        // Количество введённых цифр текущего числа
+    char key;
+
+    DDRA &= 0xF0;          // PA0-PA3 - входы строк клавиатуры
+    PORTA &= 0xF0;         // Выключаем внутреннюю подтяжку
+    DDRD |= 0x07;          // PD0-PD2 - выходы столбцов
+    lcdInit();
+
+    while (1)
+    {
+        key = getKey();
+
+        // Два числа по 7 цифр и знак + занимают 15 позиций.
+        if (key >= '0' && key <= '9' && digits < 7)
+        {
+            if (second == 0)
+                a = a * 10 + (key - '0');
+            else
+                b = b * 10 + (key - '0');
+
+            lcdChar(key);
+            digits++;
+        }
+
+        if (key == '*' && second == 0 && digits > 0)
+        {
+            lcdChar('+');
+            second = 1;    // Переходим к вводу второго числа
+            digits = 0;
+        }
+
+        if (key == '#' && second == 1 && digits > 0)
+        {
+            lcdCmd(0xC0);  // Начало второй строки
+            lcdChar('=');
+            lcdNumber(a + b);
+
+            // Ждём первую цифру следующего примера.
+            // Она сразу станет первым числом нового расчёта.
+            do
+            {
+                key = getKey();
+            }
+            while (key < '0' || key > '9');
+
+            lcdCmd(0x01);
+            lcdChar(key);
+            a = key - '0';
+            b = 0;
+            second = 0;
+            digits = 1;
+        }
+    }
+}
+
