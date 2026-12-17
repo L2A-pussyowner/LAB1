@@ -1,0 +1,142 @@
+#define F_CPU 11059200UL
+#include <avr/io.h>
+#include <util/delay.h>
+
+#define RS 7
+#define E 6
+
+// Передача команды или символа на дисплей
+void lcd(unsigned char data, int rs)
+{
+    if (rs == 1)
+        PORTD |= (1 << RS);    // Передаём символ
+    else
+        PORTD &= ~(1 << RS);   // Передаём команду
+
+    PORTC = data;              // Выставляем данные
+    PORTD |= (1 << E);         // E = 1
+    _delay_us(5);
+    PORTD &= ~(1 << E);        // E = 0, дисплей принимает данные
+    _delay_ms(5);
+}
+
+// Определение нажатой кнопки
+char getKey(void)
+{
+    char keys[4][3] = {
+        {'1','2','3'},
+        {'4','5','6'},
+        {'7','8','9'},
+        {'*','0','#'}
+    };
+
+    int i, j;
+
+    while (1)
+    {
+        for (i = 0; i < 3; i++)
+        {
+            PORTD = (PORTD & 0xF8) | (1 << i); // Бегущая единица
+            _delay_us(5);
+
+            for (j = 0; j < 4; j++)
+            {
+                if (PINA & (1 << j))
+                {
+                    _delay_ms(20); // Подавление дребезга
+
+                    if (PINA & (1 << j))
+                    {
+                        while (PINA & (1 << j)); // Ждём отпускания
+                        _delay_ms(20);
+
+                        return keys[j][i]; // Возвращаем кнопку
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Вывод числа на дисплей
+void number(unsigned long n)
+{
+    unsigned long d = 1;
+
+    while (n / d >= 10)
+        d *= 10;              // Находим старший разряд
+
+    while (d > 0)
+    {
+        lcd(n / d + '0', 1);  // Выводим цифру
+        n %= d;               // Получаем остаток
+        d /= 10;              // Следующий разряд
+    }
+}
+
+int main(void)
+{
+    unsigned long a = 0, b = 0;
+    int second = 0, digits = 0;
+    char key;
+
+    DDRA &= 0xF0;  // PA0-PA3 на вход
+    PORTA &= 0xF0; // Отключаем подтяжку
+    DDRC = 0xFF;   // Порт C на выход
+    DDRD |= 0xC7;  // PD0-PD2, PD6, PD7 на выход
+
+    // Инициализация дисплея
+    _delay_ms(100);
+    lcd(0x30, 0);
+    lcd(0x30, 0);
+    lcd(0x30, 0);
+    lcd(0x38, 0); // 8 бит, две строки
+    lcd(0x0E, 0); // Включаем дисплей
+    lcd(0x06, 0); // Курсор вправо
+    lcd(0x01, 0); // Очистка экрана
+
+    while (1)
+    {
+        key = getKey(); // Получаем нажатую кнопку
+
+        if (key >= '0' && key <= '9' && digits < 7)
+        {
+            if (second == 0)
+                a = a * 10 + (key - '0'); // Первое число
+            else
+                b = b * 10 + (key - '0'); // Второе число
+
+            lcd(key, 1); // Выводим цифру
+            digits++;
+        }
+
+        if (key == '*' && second == 0 && digits > 0)
+        {
+            lcd('+', 1); // Выводим плюс
+            second = 1;  // Ввод второго числа
+            digits = 0;
+        }
+
+        if (key == '#' && second == 1 && digits > 0)
+        {
+            lcd(0xC0, 0); // Переход на вторую строку
+            lcd('=', 1);
+            number(a + b); // Сложение и вывод результата
+
+            // Ожидаем первую цифру нового примера
+            do
+            {
+                key = getKey();
+            }
+            while (key < '0' || key > '9');
+
+            lcd(0x01, 0); // Очистка экрана
+            lcd(key, 1);
+
+            a = key - '0';
+            b = 0;
+            second = 0;
+            digits = 1;
+        }
+    }
+}
